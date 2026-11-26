@@ -224,7 +224,60 @@
                     </div>
                 </div>
             </div>
+<div class="settings-section" style="margin-top:20px;">
+    <h3>🔑 Change Password</h3>
 
+    <form id="passwordForm">
+        <div class="setting-item">
+            <span class="setting-label">Current Password</span>
+            <input class="setting-input" type="password"
+                   name="currentPassword" required>
+        </div>
+
+        <div class="setting-item">
+            <span class="setting-label">New Password</span>
+            <input class="setting-input" type="password"
+                   name="newPassword" minlength="6" required>
+        </div>
+
+        <div class="setting-item">
+            <span class="setting-label">Confirm New Password</span>
+            <input class="setting-input" type="password"
+                   name="confirmPassword" minlength="6" required>
+        </div>
+
+        <button type="submit" class="save-btn">Change Password</button>
+        <p id="passwordMessage"></p>
+    </form>
+</div>
+
+<script>
+document.getElementById('passwordForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+
+    const form = new FormData(this);
+    const data = Object.fromEntries(form.entries());
+    const message = document.getElementById('passwordMessage');
+
+    try {
+        const response = await fetch('/settings/password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data)
+        });
+
+        const result = await response.json();
+        message.textContent = result.message || result.error;
+
+        if (result.success) {
+            this.reset();
+            setTimeout(() => window.location.href = '/login', 1500);
+        }
+    } catch (error) {
+        message.textContent = 'Something went wrong.';
+    }
+});
+</script>
             <div class="warning-box">
                 <p>⚠️ <strong>Note:</strong> Some settings may require a server restart to take effect. Changes are saved to the config file immediately.</p>
             </div>

@@ -69,8 +69,10 @@ app.use((err, req, res, next) => {
 initSocket(server);
 taskManager.startAll();
 
-server.listen(config.port, () => {
-    logger.success(`Server listening on port ${config.port}`, 'system');
+const port = Number(process.env.PORT) || config.port;
+
+server.listen(port, '0.0.0.0', () => {
+    logger.success(`Server listening on port ${port}`, 'system');
 });
 
 process.on('uncaughtException', (err) => {

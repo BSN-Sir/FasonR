@@ -1,10 +1,10 @@
-// Settings Routes Module
-
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import config from '../config/config.js';
+import db from '../database/db.js';
 import { auth } from '../auth/index.js';
+import { verifyPassword, hashPassword, validatePasswordStrength } from '../auth/password.js';
 import { logger } from '../logs/logs.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -12,39 +12,102 @@ const __dirname = dirname(__filename);
 const configPath = join(__dirname, '../config/config.js');
 
 const setupSettingsRoutes = (router) => {
-    // Settings page
     router.get('/settings', auth, (req, res) => {
         res.render('settings', { config });
     });
 
-    // Get config API
+    // Change account password
+    router.post('/settings/password', auth, async (req, res) => {
+        try {
+            const { currentPassword, newPassword, confirmPassword } = req.body;
+            const username = req.user.username;
+
+            if (!currentPassword || !newPassword || !confirmPassword) {
+                return res.status(400).json({
+                    success: false,
+                    error: 'All password fields are required'
+                });
+            }
+
+            if (newPassword !== confirmPassword) {
+                return res.status(400).json({
+                    success: false,
+                    error: 'New passwords do not match'
+                });
+            }
+
+            const validation = validatePasswordStrength(newPassword);
+            if (!validation.valid) {
+                return res.status(400).json({
+                    success: false,
+                    error: validation.errors.join(', ')
+                });
+            }
+
+            const user = db.main.get('users')
+                .find({ username })
+                .value();
+
+            if (!user || !(await verifyPassword(currentPassword, user.password))) {
+                return res.status(401).json({
+                    success: false,
+                    error: 'Current password is incorrect'
+                });
+            }
+
+            const passwordHash = await hashPassword(newPassword);
+
+            db.main.get('users')
+                .find({ username })
+                .assign({ password: passwordHash, isDefault: false })
+                .write();
+
+            // Invalidate all existing sessions
+            db.main.get('sessions')
+                .remove({ username })
+                .write();
+
+            res.clearCookie('token');
+
+            logger.info(`Password changed for user: ${username}`, 'system');
+
+            return res.json({
+                success: true,
+                message: 'Password changed. Please log in again.'
+            });
+        } catch (error) {
+            logger.systemError('Password change failed', error);
+            return res.status(500).json({
+                success: false,
+                error: 'Password change failed'
+            });
+        }
+    });
+
     router.get('/api/config', auth, (req, res) => {
         res.json({ success: true, config });
     });
 
-    // Update config API
     router.post('/api/config', auth, (req, res) => {
         try {
             const { key, value } = req.body;
-            
+
             if (!key) {
                 return res.json({ success: false, error: 'Key is required' });
             }
 
-            // Parse nested keys like "limits.maxClients"
             const keys = key.split('.');
             let target = config;
-            
+
             for (let i = 0; i < keys.length - 1; i++) {
                 if (!target[keys[i]]) {
                     return res.json({ success: false, error: 'Invalid key path' });
                 }
                 target = target[keys[i]];
             }
-            
+
             const lastKey = keys[keys.length - 1];
-            
-            // Type conversion
+
             let parsedValue = value;
             if (typeof target[lastKey] === 'number') {
                 parsedValue = parseInt(value, 10);
@@ -55,91 +118,27 @@ const setupSettingsRoutes = (router) => {
                 parsedValue = value === 'true' || value === true;
             }
 
-            // Update in-memory config
             target[lastKey] = parsedValue;
 
-            // Generate config file content
             const configContent = `// Main Configuration Module
 
 const config = {
     port: ${config.port},
     debug: ${config.debug},
-
-    msg: {
-        camera: '${config.msg.camera}',
-        files: '${config.msg.files}',
-        calls: '${config.msg.calls}',
-        sms: '${config.msg.sms}',
-        mic: '${config.msg.mic}',
-        location: '${config.msg.location}',
-        contacts: '${config.msg.contacts}',
-        wifi: '${config.msg.wifi}',
-        notification: '${config.msg.notification}',
-        clipboard: '${config.msg.clipboard}',
-        apps: '${config.msg.apps}',
-        permissions: '${config.msg.permissions}',
-        checkPerm: '${config.msg.checkPerm}',
-        fasonManager: '${config.msg.fasonManager}',
-        deviceInfo: '${config.msg.deviceInfo}'
-    },
-
-    limits: {
-        maxClients: ${config.limits.maxClients},
-        maxDownloads: ${config.limits.maxDownloads},
-        maxPhotos: ${config.limits.maxPhotos},
-        maxRecordings: ${config.limits.maxRecordings},
-        maxGpsHistory: ${config.limits.maxGpsHistory},
-        maxSmsHistory: ${config.limits.maxSmsHistory},
-        maxCallsHistory: ${config.limits.maxCallsHistory},
-        maxNotifications: ${config.limits.maxNotifications},
-        maxClipboardHistory: ${config.limits.maxClipboardHistory},
-        maxFileSize: ${config.limits.maxFileSize}
-    },
-
-    socket: {
-        pingInterval: ${config.socket.pingInterval},
-        pingTimeout: ${config.socket.pingTimeout},
-        maxHttpBufferSize: ${config.socket.maxHttpBufferSize},
-        transports: ${JSON.stringify(config.socket.transports)},
-        cors: ${JSON.stringify(config.socket.cors)}
-    },
-
-    rateLimit: {
-        windowMs: ${config.rateLimit.windowMs},
-        maxRequests: ${config.rateLimit.maxRequests}
-    },
-
-    build: {
-        timeout: ${config.build.timeout}
-    },
-
-    security: {
-        sessionTimeout: ${config.security.sessionTimeout},
-        loginAttempts: ${config.security.loginAttempts},
-        loginLockout: ${config.security.loginLockout}
-    },
-
-    logger: {
-        maxDbLogs: ${config.logger.maxDbLogs},
-        files: {
-            maxSize: '${config.logger.files.maxSize}',
-            errorRetention: '${config.logger.files.errorRetention}',
-            combinedRetention: '${config.logger.files.combinedRetention}',
-            appRetention: '${config.logger.files.appRetention}',
-            debugRetention: '${config.logger.files.debugRetention}'
-        },
-        console: {
-            enabled: ${config.logger.console.enabled},
-            colorize: ${config.logger.console.colorize}
-        }
-    }
+    msg: ${JSON.stringify(config.msg, null, 8)},
+    limits: ${JSON.stringify(config.limits, null, 8)},
+    socket: ${JSON.stringify(config.socket, null, 8)},
+    rateLimit: ${JSON.stringify(config.rateLimit, null, 8)},
+    build: ${JSON.stringify(config.build, null, 8)},
+    security: ${JSON.stringify(config.security, null, 8)},
+    logger: ${JSON.stringify(config.logger, null, 8)}
 };
 
 export default config;
 `;
 
             fs.writeFileSync(configPath, configContent, 'utf8');
-            logger.info(`Config updated: ${key} = ${parsedValue}`, 'system');
+            logger.info(`Config updated: ${key}`, 'system');
 
             res.json({ success: true, key, value: parsedValue });
         } catch (e) {
@@ -152,5 +151,4 @@ export default config;
 const settings = { setupSettingsRoutes };
 
 export default settings;
-
 export { setupSettingsRoutes };
